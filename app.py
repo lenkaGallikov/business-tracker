@@ -66,6 +66,10 @@ def execute_db(query, params=()):
 st.set_page_config(page_title="EPOS Restaurant Hub", layout="wide")
 st.title("🍳 Restaurant EPOS Engine, Rota Planner & Analytics")
 
+# --- GUARANTEED FOOTER CONTAINER INITIALIZATION ---
+# Instantiating this early ensures it renders even if st.stop() triggers below!
+footer_container = st.container()
+
 # --- INITIALIZATION AUTH CHECK ---
 if "admin_authenticated" not in st.session_state:
     st.session_state["admin_authenticated"] = False
@@ -73,6 +77,24 @@ if "admin_authenticated" not in st.session_state:
 # Query credentials system status
 cred_df = run_query("SELECT password_hash, password_salt FROM credentials LIMIT 1")
 IS_SETUP = not cred_df.empty
+
+# Render footer contents into the reserved slot
+with footer_container:
+    st.markdown("---")
+    st.markdown(
+        """
+        <div style="text-align: center; padding: 20px; background-color: #0f0f0f; border-radius: 10px; color: white; margin-top: 30px;">
+            <h3 style="color: #FF0000; margin-bottom: 5px;">📺 The Tech Think Tank</h3>
+            <p style="margin-bottom: 15px; font-size: 16px;">
+                Enjoying this application? Follow <strong><a href="https://www.youtube.com/@the-tech-think-tank" target="_blank" style="color: #FF0000; text-decoration: none;">The Tech Think Tank</a></strong> on YouTube for more tech tutorials, software engineering insights, and full-stack projects!
+            </p>
+            <a href="https://www.youtube.com/@the-tech-think-tank?sub_confirmation=1" target="_blank" style="background-color: #FF0000; color: white; padding: 10px 20px; text-decoration: none; border-radius: 5px; font-weight: bold; display: inline-block;">
+                🔴 Follow on YouTube
+            </a>
+        </div>
+        """,
+        unsafe_allow_html=True
+    )
 
 # If this is the absolute first launch, hijack the interface to force credential generation
 if not IS_SETUP:
@@ -466,20 +488,3 @@ with tab5:
                         })
             if comp_data:
                 st.dataframe(pd.DataFrame(comp_data), use_container_width=True)
-
-# --- FOOTER YOUTUBE CHANNEL BANNER ---
-st.markdown("---")
-st.markdown(
-    """
-    <div style="text-align: center; padding: 20px; background-color: #0f0f0f; border-radius: 10px; color: white; margin-top: 30px;">
-        <h3 style="color: #FF0000; margin-bottom: 5px;">📺 The Tech Think Tank</h3>
-        <p style="margin-bottom: 15px; font-size: 16px;">
-            Enjoying this application? Follow <strong><a href="https://www.youtube.com/@the-tech-think-tank" target="_blank" style="color: #FF0000; text-decoration: none;">The Tech Think Tank</a></strong> on YouTube for more tech tutorials, software engineering insights, and full-stack projects!
-        </p>
-        <a href="https://www.youtube.com/@the-tech-think-tank?sub_confirmation=1" target="_blank" style="background-color: #FF0000; color: white; padding: 10px 20px; text-decoration: none; border-radius: 5px; font-weight: bold; display: inline-block;">
-            🔴 Follow on YouTube
-        </a>
-    </div>
-    """,
-    unsafe_allow_html=True
-)
