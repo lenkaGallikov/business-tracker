@@ -3,18 +3,29 @@ IMAGE_NAME = business-tracker-app
 CONTAINER_NAME = tracker_instance
 PORT = 8501
 
-.PHONY: update run stop clean
+.PHONY: update run stop clean sync-mac
 
-# The default action when you just type 'make'
-update: stop clean build run
+# Default action when you type 'make'
+update: sync-mac stop clean build run
+
+# Sync root app.py to the standalone macOS bundle folder
+sync-mac:
+	@echo "🔄 Syncing app.py to macOS executable tree..."
+	@if [ -d "dist/RestaurantHub/_internal" ]; then \
+		cp app.py dist/RestaurantHub/_internal/app.py; \
+		echo "✅ macOS Desktop Bundle updated!"; \
+	fi
 
 build:
-	@echo "🔨 Building the Docker image..."
-	docker build -t $(IMAGE_NAME) .
+	@echo "🔨 Building the Docker image (no cache)..."
+	docker build --no-cache -t $(IMAGE_NAME) .
 
 run:
-	@echo "🚀 Launching the container..."
-	docker run -d -p $(PORT):$(PORT) -v "$$(pwd)/data:/app/data" --name $(CONTAINER_NAME) $(IMAGE_NAME)
+	@echo "🚀 Launching the container with live app.py mount..."
+	docker run -d -p $(PORT):$(PORT) \
+		-v "$$(pwd)/data:/app/data" \
+		-v "$$(pwd)/app.py:/app/app.py" \
+		--name $(CONTAINER_NAME) $(IMAGE_NAME)
 	@echo "✅ App is live at http://localhost:$(PORT)"
 
 stop:

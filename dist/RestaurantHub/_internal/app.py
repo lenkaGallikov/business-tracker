@@ -5,9 +5,17 @@ from datetime import datetime, timedelta
 import calendar
 import os
 import hashlib
+import base64
 
 DB_PATH = "data/restaurant_tracker.db"
 os.makedirs("data", exist_ok=True)
+
+# Helper function to encode image to base64 for direct inline HTML rendering
+def get_image_base64(image_path):
+    if os.path.exists(image_path):
+        with open(image_path, "rb") as img_file:
+            return base64.b64encode(img_file.read()).decode()
+    return ""
 
 # --- CRYPTOGRAPHY ENGINE ---
 def hash_password(password, salt=None):
@@ -64,6 +72,88 @@ def execute_db(query, params=()):
 
 # --- STREAMLIT UI SETUP ---
 st.set_page_config(page_title="EPOS Restaurant Hub", layout="wide")
+
+# --- BRANDED FOOTER BANNER ---
+logo_b64 = get_image_base64("logo.png")
+logo_html = f'<img src="data:image/png;base64,{logo_b64}" style="height: 70px; border-radius: 8px; margin-bottom: 10px;" />' if logo_b64 else '💡'
+
+st.markdown(
+    f"""
+    <style>
+    .brand-footer {{
+        position: fixed;
+        left: 0;
+        bottom: 0;
+        width: 100%;
+        background-color: #0b192c;
+        color: white;
+        text-align: center;
+        padding: 10px 15px;
+        z-index: 99999;
+        border-top: 3px solid #ffcc00;
+        box-shadow: 0px -4px 15px rgba(0,0,0,0.6);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        box-sizing: border-box;
+    }}
+    .brand-info {{
+        display: flex;
+        align-items: center;
+        gap: 15px;
+    }}
+    .brand-text {{
+        text-align: left;
+    }}
+    .brand-title {{
+        font-weight: bold;
+        font-size: 16px;
+        color: #ffffff;
+        margin: 0;
+    }}
+    .brand-subtitle {{
+        font-size: 13px;
+        color: #b0c4de;
+        margin: 0;
+    }}
+    .subscribe-btn {{
+        background-color: #FF4D4D;
+        color: white !important;
+        padding: 8px 18px;
+        text-decoration: none;
+        border-radius: 6px;
+        font-weight: bold;
+        font-size: 14px;
+        transition: transform 0.2s, background-color 0.2s;
+        display: inline-block;
+    }}
+    .subscribe-btn:hover {{
+        background-color: #FF6666;
+        transform: scale(1.05);
+    }}
+    .main .block-container {{
+        padding-bottom: 90px !important;
+    }}
+    </style>
+
+    <div class="brand-footer">
+        <div class="brand-info">
+            {logo_html}
+            <div class="brand-text">
+                <p class="brand-title">Designed & Developed by The Tech Think Tank</p>
+                <p class="brand-subtitle">Stay Curious and Keep On Thinking</p>
+            </div>
+        </div>
+        <div>
+            <a href="https://www.youtube.com/@the-tech-think-tank?sub_confirmation=1" target="_blank" class="subscribe-btn">
+                Follow & Subscribe on YouTube
+            </a>
+        </div>
+    </div>
+    """,
+    unsafe_allow_html=True
+)
+
 st.title("🍳 Restaurant EPOS Engine, Rota Planner & Analytics")
 
 # --- INITIALIZATION AUTH CHECK ---
