@@ -72,6 +72,9 @@ To populate your charts instantly with a fully functional 5-month historical moc
 docker cp seed_data.py tracker_instance:/app/seed_data.py
 docker exec -it tracker_instance python seed_data.py
 
+🛡️To force Docker to discard old cached layers and pull your actual root app.py, run this command in your Mac terminal:
+docker build --no-cache -t business-tracker-app .
+
 Note: Refreshing your browser page will instantly load the historical audit pipelines.
 
 🍏 Native macOS Desktop Bundle Deployment
