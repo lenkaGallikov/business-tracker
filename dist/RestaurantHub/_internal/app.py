@@ -228,6 +228,16 @@ with tab1:
     with col1:
         st.subheader("Register Ticket Item")
         op_group = st.selectbox("Transaction Group Type", ["Sale", "Expense", "Void", "Customer Complaint (Replacement)"])
+        
+        # --- DATE PICKER OPTIONS ---
+        date_option = st.selectbox("Transaction Date Selection", ["Today", "Yesterday", "Custom Date"], key="entry_date_option")
+        if date_option == "Today":
+            entry_date = datetime.today().date()
+        elif date_option == "Yesterday":
+            entry_date = datetime.today().date() - timedelta(days=1)
+        else:
+            entry_date = st.date_input("Select Custom Date", datetime.today().date(), key="custom_date_picker")
+
         tax_rate = st.number_input("Tax Rate / VAT Percentage (%)", min_value=0.0, value=20.0, step=1.0) / 100.0
         
         if op_group in ["Sale", "Void", "Customer Complaint (Replacement)"]:
@@ -267,12 +277,11 @@ with tab1:
                 
                 st.warning(f"Estimated Impact Level: Gross Impact: £{base_calc:.2f} | Tax: £{calculated_tax:.2f} | Net: £{final_net:.2f}")
                 
-                if st.button("Post Ticket Entry"):
-                    t_date = st.date_input("Execution Date", datetime.today(), key="exec_date_btn")
+                if st.button("Post Ticket Entry", type="primary"):
                     execute_db("""INSERT INTO financials (date, type, category, item_name, quantity, base_amount, tax_amount, net_amount, status, original_order_id) 
                                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                               (t_date.strftime("%Y-%m-%d"), op_group, sel_course, sel_item, qty, base_calc, calculated_tax, final_net, discount_type, orig_id))
-                    st.success("Ticket Entry posted successfully.")
+                               (entry_date.strftime("%Y-%m-%d"), op_group, sel_course, sel_item, qty, base_calc, calculated_tax, final_net, discount_type, orig_id))
+                    st.success(f"Ticket Entry posted successfully for {entry_date.strftime('%Y-%m-%d')}.")
                     st.rerun()
         else:
             exp_cat = st.selectbox("Operating Expense Description", [
@@ -280,17 +289,28 @@ with tab1:
                 "Rent & Lease", "Electricity & Gas", "Water Utility", "Interior Decoration"
             ])
             exp_amt = st.number_input("Value Amount Paid Out (£)", min_value=0.0)
-            if st.button("Log Operational Expense"):
-                t_date = st.date_input("Execution Date", datetime.today(), key="exp_date_btn")
+            if st.button("Log Operational Expense", type="primary"):
                 execute_db("INSERT INTO financials (date, type, category, base_amount, tax_amount, net_amount, status, original_order_id) VALUES (?, 'Expense', ?, ?, 0, ?, 'Standard', NULL)",
-                           (t_date.strftime("%Y-%m-%d"), exp_cat, -exp_amt, -exp_amt))
-                st.success("Expense logged.")
+                           (entry_date.strftime("%Y-%m-%d"), exp_cat, -exp_amt, -exp_amt))
+                st.success(f"Expense logged for {entry_date.strftime('%Y-%m-%d')}.")
                 st.rerun()
 
     with col2:
-        st.subheader("Live Operational Entry Stream (Today)")
-        st.caption("Tip: Use the leftmost 'id' column number as your Original Order ID reference.")
+        st.subheader("Live Operational Entry Stream")
+        st.caption("Tip: Use the leftmost 'id' column number to delete accidental entries or use as Original Order ID reference.")
         st.dataframe(run_query("SELECT id, date as Date, type as Type, category as Category, item_name as Item, base_amount as 'Cost/Rev (£)' FROM financials ORDER BY id DESC LIMIT 15"), use_container_width=True)
+        
+        st.write("---")
+        st.subheader("🗑️ Delete Faulty/Mistaken Entry")
+        del_entry_id = st.number_input("Enter Transaction ID to Erase", min_value=1, step=1, key="del_trans_id")
+        if st.button("Delete Transaction Record", type="secondary"):
+            check_exist = run_query("SELECT id FROM financials WHERE id=?", (del_entry_id,))
+            if not check_exist.empty:
+                execute_db("DELETE FROM financials WHERE id=?", (del_entry_id,))
+                st.success(f"Transaction ID {del_entry_id} successfully deleted.")
+                st.rerun()
+            else:
+                st.error(f"No entry found with ID {del_entry_id}.")
 
 # --- TAB 2: CLOCK, ROTA & STAFF SETUP ---
 with tab2:
