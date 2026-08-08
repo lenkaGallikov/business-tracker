@@ -21,7 +21,7 @@ def get_image_base64(image_path):
 def hash_password(password, salt=None):
     """Generates a secure SHA-256 hash using a random salt."""
     if salt is None:
-        salt = os.urandom(16).hex()  # Generate a secure unique random salt
+        salt = os.urandom(16).hex()
     enc = hashlib.pbkdf2_hmac('sha256', password.encode('utf-8'), salt.encode('utf-8'), 100000)
     return enc.hex(), salt
 
@@ -35,10 +35,8 @@ def verify_password(stored_hash, stored_salt, provided_password):
 def init_db():
     with sqlite3.connect(DB_PATH) as conn:
         c = conn.cursor()
-        # Security Table
         c.execute('''CREATE TABLE IF NOT EXISTS credentials 
                      (id INTEGER PRIMARY KEY AUTOINCREMENT, password_hash TEXT, password_salt TEXT)''')
-        # Operational Tables
         c.execute('''CREATE TABLE IF NOT EXISTS financials 
                      (id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, type TEXT, category TEXT, 
                       item_name TEXT, quantity INTEGER, base_amount REAL, tax_amount REAL, net_amount REAL, 
@@ -61,8 +59,11 @@ def init_db():
 init_db()
 
 def run_query(query, params=()):
-    with sqlite3.connect(DB_PATH) as conn:
-        return pd.read_sql_query(query, conn, params=params)
+    try:
+        with sqlite3.connect(DB_PATH) as conn:
+            return pd.read_sql_query(query, conn, params=params)
+    except Exception:
+        return pd.DataFrame()
 
 def execute_db(query, params=()):
     with sqlite3.connect(DB_PATH) as conn:
@@ -160,20 +161,18 @@ st.title("🍳 Restaurant EPOS Engine, Rota Planner & Analytics")
 if "admin_authenticated" not in st.session_state:
     st.session_state["admin_authenticated"] = False
 
-# Query credentials system status
 cred_df = run_query("SELECT password_hash, password_salt FROM credentials LIMIT 1")
 IS_SETUP = not cred_df.empty
 
-# If this is the absolute first launch, hijack the interface to force credential generation
 if not IS_SETUP:
     st.info("👋 Welcome! This appears to be your first time launching the application.")
     st.subheader("🔒 Create Your Master Admin Password")
     st.caption("This password secures your financial analytics, payroll records, and management rosters. Choose wisely.")
     
-    new_pwd = st.text_input("Choose New Password", type="password")
-    confirm_pwd = st.text_input("Confirm New Password", type="password")
+    new_pwd = st.text_input("Choose New Password", type="password", key="init_pwd")
+    confirm_pwd = st.text_input("Confirm New Password", type="password", key="init_confirm_pwd")
     
-    if st.button("Initialize & Lock System", type="primary"):
+    if st.button("Initialize & Lock System", type="primary", key="init_btn"):
         if not new_pwd:
             st.error("Password cannot be blank.")
         elif new_pwd != confirm_pwd:
@@ -184,7 +183,7 @@ if not IS_SETUP:
             st.success("🎉 Master admin key created, encrypted, and written to database! Reloading...")
             st.rerun()
             
-    st.stop() # Freeze further tab rendering until setup is done
+    st.stop()
 
 
 def check_admin_access():
@@ -192,17 +191,16 @@ def check_admin_access():
         st.subheader("🔒 Admin Access Required")
         entered_password = st.text_input("Enter Your Custom Admin Password", type="password", key=f"global_admin_pwd_{st.session_state.get('current_tab', 'default')}")
         if st.button("Unlock Management Tabs", key=f"global_admin_btn_{st.session_state.get('current_tab', 'default')}"):
-            # Query current secure key strings from storage
             stored_creds = run_query("SELECT password_hash, password_salt FROM credentials LIMIT 1")
-            s_hash = stored_creds.iloc[0]['password_hash']
-            s_salt = stored_creds.iloc[0]['password_salt']
-            
-            if verify_password(s_hash, s_salt, entered_password):
-                st.session_state["admin_authenticated"] = True
-                st.success("Access Granted!")
-                st.rerun()
-            else:
-                st.error("Incorrect Password. Access Denied.")
+            if not stored_creds.empty:
+                s_hash = stored_creds.iloc[0]['password_hash']
+                s_salt = stored_creds.iloc[0]['password_salt']
+                if verify_password(s_hash, s_salt, entered_password):
+                    st.session_state["admin_authenticated"] = True
+                    st.success("Access Granted!")
+                    st.rerun()
+                else:
+                    st.error("Incorrect Password. Access Denied.")
         return False
     return True
 
@@ -227,10 +225,17 @@ with tab1:
     
     with col1:
         st.subheader("Register Ticket Item")
-        op_group = st.selectbox("Transaction Group Type", ["Sale", "Expense", "Void", "Customer Complaint (Replacement)"])
+        op_group = st.selectbox(
+            "Transaction Group Type", 
+            ["Sale", "Expense", "Void", "Customer Complaint (Replacement)"],
+            key="t1_op_group_select"
+        )
         
-        # --- DATE PICKER OPTIONS ---
-        date_option = st.selectbox("Transaction Date Selection", ["Today", "Yesterday", "Custom Date"], key="entry_date_option")
+        date_option = st.selectbox(
+            "Transaction Date Selection", 
+            ["Today", "Yesterday", "Custom Date"], 
+            key="entry_date_option"
+        )
         if date_option == "Today":
             entry_date = datetime.today().date()
         elif date_option == "Yesterday":
@@ -238,72 +243,90 @@ with tab1:
         else:
             entry_date = st.date_input("Select Custom Date", datetime.today().date(), key="custom_date_picker")
 
-        tax_rate = st.number_input("Tax Rate / VAT Percentage (%)", min_value=0.0, value=20.0, step=1.0) / 100.0
+        tax_rate = st.number_input("Tax Rate / VAT Percentage (%)", min_value=0.0, value=20.0, step=1.0, key="t1_tax_rate") / 100.0
         
-        if op_group in ["Sale", "Void", "Customer Complaint (Replacement)"]:
-            orig_id = None
-            if op_group == "Customer Complaint (Replacement)":
-                orig_id = st.number_input("Original Order Ticket ID to Link", min_value=1, step=1, help="Enter the ID from your sales history ledger to map this loss.")
+        # Use a consistent container to maintain static widget order
+        ticket_container = st.container()
+        
+        with ticket_container:
+            if op_group in ["Sale", "Void", "Customer Complaint (Replacement)"]:
+                orig_id = None
+                if op_group == "Customer Complaint (Replacement)":
+                    orig_id = st.number_input(
+                        "Original Order Ticket ID to Link", 
+                        min_value=1, step=1, 
+                        help="Enter the ID from your sales history ledger to map this loss.",
+                        key="t1_orig_id_input"
+                    )
+                    
+                sel_course = st.selectbox("Course Catalog Group", MENU_CATEGORIES, key="t1_course_select")
+                menu_df = run_query("SELECT item_name, price FROM menu WHERE course_type=?", (sel_course,))
                 
-            sel_course = st.selectbox("Course Catalog Group", MENU_CATEGORIES)
-            menu_df = run_query("SELECT item_name, price FROM menu WHERE course_type=?", (sel_course,))
-            
-            if menu_df.empty:
-                st.error(f"⚠️ No items found under '{sel_course}'. Please log into the '📊 Menu & Budgets' tab to add your products first.")
+                if menu_df.empty:
+                    st.error(f"⚠️ No items found under '{sel_course}'. Please log into the '📊 Menu & Budgets' tab to add your products first.")
+                else:
+                    sel_item = st.selectbox("Menu Item Select", menu_df['item_name'].tolist(), key="t1_item_select")
+                    selected_rows = menu_df[menu_df['item_name'] == sel_item]
+                    item_unit_price = float(selected_rows['price'].values[0]) if not selected_rows.empty else 0.0
+                    qty = st.number_input("Quantity Ordered/Replaced", min_value=1, value=1, step=1, key="t1_qty_input")
+                    
+                    discount_type = st.selectbox(
+                        "Apply Order Discount", 
+                        ["None", "Student (10%)", "BlueLight (20%)", "Custom Custom Amount"],
+                        key="t1_discount_select"
+                    )
+                    disc_pct = 0.0
+                    if discount_type == "Student (10%)": disc_pct = 0.10
+                    elif discount_type == "BlueLight (20%)": disc_pct = 0.20
+                    
+                    custom_disc = 0.0
+                    if discount_type == "Custom Custom Amount":
+                        custom_disc = st.number_input("Custom Discount Value (£)", min_value=0.0, value=0.0, key="t1_custom_disc_input")
+                    
+                    base_calc = (item_unit_price * qty) * (1.0 - disc_pct) - custom_disc
+                    base_calc = max(0.0, base_calc)
+                    
+                    if op_group == "Void": 
+                        base_calc = 0.0  
+                    elif op_group == "Customer Complaint (Replacement)": 
+                        base_calc = -(item_unit_price * qty * 0.30) 
+                    
+                    calculated_tax = base_calc * tax_rate if op_group == "Sale" else 0.0
+                    final_net = base_calc - calculated_tax if op_group == "Sale" else base_calc
+                    
+                    st.warning(f"Estimated Impact Level: Gross Impact: £{base_calc:.2f} | Tax: £{calculated_tax:.2f} | Net: £{final_net:.2f}")
+                    
+                    if st.button("Post Ticket Entry", type="primary", key="t1_post_ticket_btn"):
+                        execute_db("""INSERT INTO financials (date, type, category, item_name, quantity, base_amount, tax_amount, net_amount, status, original_order_id) 
+                                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                   (entry_date.strftime("%Y-%m-%d"), op_group, sel_course, sel_item, qty, base_calc, calculated_tax, final_net, discount_type, orig_id))
+                        st.success(f"Ticket Entry posted successfully for {entry_date.strftime('%Y-%m-%d')}.")
+                        st.rerun()
             else:
-                sel_item = st.selectbox("Menu Item Select", menu_df['item_name'].tolist())
-                item_unit_price = float(menu_df[menu_df['item_name'] == sel_item]['price'].values[0])
-                qty = st.number_input("Quantity Ordered/Replaced", min_value=1, value=1, step=1)
-                
-                discount_type = st.selectbox("Apply Order Discount", ["None", "Student (10%)", "BlueLight (20%)", "Custom Custom Amount"])
-                disc_pct = 0.0
-                if discount_type == "Student (10%)": disc_pct = 0.10
-                elif discount_type == "BlueLight (20%)": disc_pct = 0.20
-                
-                custom_disc = 0.0
-                if discount_type == "Custom Custom Amount":
-                    custom_disc = st.number_input("Custom Discount Value (£)", min_value=0.0, value=0.0)
-                
-                base_calc = (item_unit_price * qty) * (1.0 - disc_pct) - custom_disc
-                base_calc = max(0.0, base_calc)
-                
-                if op_group == "Void": 
-                    base_calc = 0.0  
-                elif op_group == "Customer Complaint (Replacement)": 
-                    base_calc = -(item_unit_price * qty * 0.30) 
-                
-                calculated_tax = base_calc * tax_rate if op_group == "Sale" else 0.0
-                final_net = base_calc - calculated_tax if op_group == "Sale" else base_calc
-                
-                st.warning(f"Estimated Impact Level: Gross Impact: £{base_calc:.2f} | Tax: £{calculated_tax:.2f} | Net: £{final_net:.2f}")
-                
-                if st.button("Post Ticket Entry", type="primary"):
-                    execute_db("""INSERT INTO financials (date, type, category, item_name, quantity, base_amount, tax_amount, net_amount, status, original_order_id) 
-                                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                               (entry_date.strftime("%Y-%m-%d"), op_group, sel_course, sel_item, qty, base_calc, calculated_tax, final_net, discount_type, orig_id))
-                    st.success(f"Ticket Entry posted successfully for {entry_date.strftime('%Y-%m-%d')}.")
+                exp_cat = st.selectbox("Operating Expense Description", [
+                    "Food/Ingredient Inventory", "Beverage Supplies", "Kitchen Equipment", 
+                    "Rent & Lease", "Electricity & Gas", "Water Utility", "Interior Decoration"
+                ], key="t1_exp_cat_select")
+                exp_amt = st.number_input("Value Amount Paid Out (£)", min_value=0.0, key="t1_exp_amt_input")
+                if st.button("Log Operational Expense", type="primary", key="t1_log_exp_btn"):
+                    execute_db("INSERT INTO financials (date, type, category, base_amount, tax_amount, net_amount, status, original_order_id) VALUES (?, 'Expense', ?, ?, 0, ?, 'Standard', NULL)",
+                               (entry_date.strftime("%Y-%m-%d"), exp_cat, -exp_amt, -exp_amt))
+                    st.success(f"Expense logged for {entry_date.strftime('%Y-%m-%d')}.")
                     st.rerun()
-        else:
-            exp_cat = st.selectbox("Operating Expense Description", [
-                "Food/Ingredient Inventory", "Beverage Supplies", "Kitchen Equipment", 
-                "Rent & Lease", "Electricity & Gas", "Water Utility", "Interior Decoration"
-            ])
-            exp_amt = st.number_input("Value Amount Paid Out (£)", min_value=0.0)
-            if st.button("Log Operational Expense", type="primary"):
-                execute_db("INSERT INTO financials (date, type, category, base_amount, tax_amount, net_amount, status, original_order_id) VALUES (?, 'Expense', ?, ?, 0, ?, 'Standard', NULL)",
-                           (entry_date.strftime("%Y-%m-%d"), exp_cat, -exp_amt, -exp_amt))
-                st.success(f"Expense logged for {entry_date.strftime('%Y-%m-%d')}.")
-                st.rerun()
 
     with col2:
         st.subheader("Live Operational Entry Stream")
         st.caption("Tip: Use the leftmost 'id' column number to delete accidental entries or use as Original Order ID reference.")
-        st.dataframe(run_query("SELECT id, date as Date, type as Type, category as Category, item_name as Item, base_amount as 'Cost/Rev (£)' FROM financials ORDER BY id DESC LIMIT 15"), use_container_width=True)
+        live_df = run_query("SELECT id, date as Date, type as Type, category as Category, item_name as Item, base_amount as 'Cost/Rev (£)' FROM financials ORDER BY id DESC LIMIT 15")
+        if not live_df.empty:
+            st.dataframe(live_df, use_container_width=True)
+        else:
+            st.info("No transaction records found.")
         
         st.write("---")
         st.subheader("🗑️ Delete Faulty/Mistaken Entry")
         del_entry_id = st.number_input("Enter Transaction ID to Erase", min_value=1, step=1, key="del_trans_id")
-        if st.button("Delete Transaction Record", type="secondary"):
+        if st.button("Delete Transaction Record", type="secondary", key="t1_del_trans_btn"):
             check_exist = run_query("SELECT id FROM financials WHERE id=?", (del_entry_id,))
             if not check_exist.empty:
                 execute_db("DELETE FROM financials WHERE id=?", (del_entry_id,))
@@ -321,12 +344,12 @@ with tab2:
         col_emp1, col_emp2 = st.columns([1, 2])
         with col_emp1:
             st.write("**Add / Update Staff Member**")
-            e_name = st.text_input("Full Name (Unique)", placeholder="e.g. John Doe").strip()
-            e_rate = st.number_input("Standard Hourly Rate (£/hr)", min_value=0.0, value=11.44, step=0.5)
-            e_std = st.number_input("Standard Shift Length Max (Hours)", min_value=1.0, value=8.0, step=0.5)
-            e_ot = st.number_input("Overtime Multiplier", min_value=1.0, value=1.5, step=0.1)
+            e_name = st.text_input("Full Name (Unique)", placeholder="e.g. John Doe", key="t2_emp_name").strip()
+            e_rate = st.number_input("Standard Hourly Rate (£/hr)", min_value=0.0, value=11.44, step=0.5, key="t2_emp_rate")
+            e_std = st.number_input("Standard Shift Length Max (Hours)", min_value=1.0, value=8.0, step=0.5, key="t2_emp_std")
+            e_ot = st.number_input("Overtime Multiplier", min_value=1.0, value=1.5, step=0.1, key="t2_emp_ot")
             
-            if st.button("Save Staff Profile"):
+            if st.button("Save Staff Profile", key="t2_save_emp_btn"):
                 if e_name:
                     execute_db("""INSERT INTO employees (name, hourly_rate, ot_multiplier, standard_hours) 
                                   VALUES (?, ?, ?, ?) 
@@ -342,11 +365,15 @@ with tab2:
         with col_emp2:
             st.write("**Active Roster Records**")
             df_emp = run_query("SELECT name as 'Employee Name', hourly_rate as 'Base Rate (£/hr)', standard_hours as 'Regular Shift Max (Hrs)', ot_multiplier as 'OT Rate' FROM employees")
-            st.dataframe(df_emp, use_container_width=True)
+            if not df_emp.empty:
+                st.dataframe(df_emp, use_container_width=True)
+            else:
+                st.info("No employee records yet.")
             
         st.write("---")
         col1, col2 = st.columns([1.2, 2])
-        emp_profiles = run_query("SELECT name FROM employees")['name'].tolist()
+        emp_query = run_query("SELECT name FROM employees")
+        emp_profiles = emp_query['name'].tolist() if not emp_query.empty else []
         
         with col1:
             st.subheader("📅 Schedule a Staff Shift (Rota)")
@@ -355,9 +382,9 @@ with tab2:
             else:
                 r_name = st.selectbox("Staff Member", emp_profiles, key="rota_name")
                 r_date = st.date_input("Shift Date", datetime.today(), key="rota_date")
-                r_start = st.time_input("Scheduled Start Time", datetime.strptime("17:00", "%H:%M").time())
-                r_hours = st.number_input("Allocated Hours", min_value=0.5, max_value=16.0, value=8.0, step=0.5)
-                if st.button("Publish to Rota"):
+                r_start = st.time_input("Scheduled Start Time", datetime.strptime("17:00", "%H:%M").time(), key="t2_r_start")
+                r_hours = st.number_input("Allocated Hours", min_value=0.5, max_value=16.0, value=8.0, step=0.5, key="t2_r_hours")
+                if st.button("Publish to Rota", key="t2_pub_rota_btn"):
                     execute_db("INSERT INTO rota (employee_name, date, start_time, allocated_hours) VALUES (?, ?, ?, ?)",
                                (r_name, r_date.strftime("%Y-%m-%d"), r_start.strftime("%H:%M"), r_hours))
                     st.success(f"Shift published for {r_name} on {r_date}")
@@ -368,8 +395,8 @@ with tab2:
                 st.info("ℹ️ Attendance tools unlock once employee roster lines exist.")
             else:
                 p_name = st.selectbox("Employee Select", emp_profiles, key="punch_name")
-                p_action = st.radio("Punch", ["Clock In", "Clock Out"])
-                if st.button("Submit Time Punch"):
+                p_action = st.radio("Punch", ["Clock In", "Clock Out"], key="t2_p_action")
+                if st.button("Submit Time Punch", key="t2_punch_btn"):
                     t_str = datetime.today().strftime("%Y-%m-%d")
                     n_str = datetime.now().strftime("%H:%M:%S")
                     if p_action == "Clock In":
@@ -393,9 +420,18 @@ with tab2:
 
         with col2:
             st.subheader("📋 Current Weekly Rota Blueprint")
-            st.dataframe(run_query("SELECT date as Date, employee_name as Staff, start_time as 'Start Time', allocated_hours as 'Allocated Hrs' FROM rota ORDER BY date DESC"), use_container_width=True)
+            rota_df = run_query("SELECT date as Date, employee_name as Staff, start_time as 'Start Time', allocated_hours as 'Allocated Hrs' FROM rota ORDER BY date DESC")
+            if not rota_df.empty:
+                st.dataframe(rota_df, use_container_width=True)
+            else:
+                st.info("No shift schedules found.")
+                
             st.subheader("🟢 Active Floor Shifts & Lateness Log")
-            st.dataframe(run_query("SELECT date as Date, employee_name as Staff, clock_in as 'In', clock_out as 'Out', total_hours as 'Hours', is_late as 'Late?' FROM attendance ORDER BY id DESC LIMIT 10"), use_container_width=True)
+            att_df = run_query("SELECT date as Date, employee_name as Staff, clock_in as 'In', clock_out as 'Out', total_hours as 'Hours', is_late as 'Late?' FROM attendance ORDER BY id DESC LIMIT 10")
+            if not att_df.empty:
+                st.dataframe(att_df, use_container_width=True)
+            else:
+                st.info("No punch clock logs found.")
 
 # --- TAB 3: MENU & BUDGETS (ADMIN) ---
 with tab3:
@@ -407,10 +443,10 @@ with tab3:
         with col1:
             st.subheader("🍴 Live Menu Management System")
             m_course = st.selectbox("Category Classification", MENU_CATEGORIES, key="menu_cat_mgr")
-            m_name = st.text_input("New Item Title Name").strip()
-            m_price = st.number_input("Base Selling Value Price (£)", min_value=0.0, value=5.0)
+            m_name = st.text_input("New Item Title Name", key="t3_menu_name").strip()
+            m_price = st.number_input("Base Selling Value Price (£)", min_value=0.0, value=5.0, key="t3_menu_price")
             
-            if st.button("Save New Menu Item"):
+            if st.button("Save New Menu Item", key="t3_save_menu_btn"):
                 if m_name:
                     execute_db("INSERT INTO menu (course_type, item_name, price) VALUES (?, ?, ?)", (m_course, m_name, m_price))
                     st.success(f"Added {m_name} to menu.")
@@ -421,17 +457,17 @@ with tab3:
             all_menu = run_query("SELECT id, course_type as Category, item_name as Name, price as 'Price (£)' FROM menu ORDER BY course_type ASC")
             if not all_menu.empty:
                 st.dataframe(all_menu, use_container_width=True)
-                del_id = st.number_input("Enter Menu ID number to erase", min_value=1, step=1)
-                if st.button("Delete Selected Menu Item", type="secondary"):
+                del_id = st.number_input("Enter Menu ID number to erase", min_value=1, step=1, key="t3_del_menu_id")
+                if st.button("Delete Selected Menu Item", type="secondary", key="t3_del_menu_btn"):
                     execute_db("DELETE FROM menu WHERE id=?", (del_id,))
                     st.success("Item removed from system index.")
                     st.rerun()
 
         with col2:
             st.subheader("💰 Daily Wage Cap Controls & Labor Budgets")
-            b_date = st.date_input("Target Allocation Date", datetime.today())
-            b_budget = st.number_input("Target Daily Wage Cap Allowance (£)", min_value=0.0, value=200.0)
-            if st.button("Save Wage Budget Limit"):
+            b_date = st.date_input("Target Allocation Date", datetime.today(), key="t3_budget_date")
+            b_budget = st.number_input("Target Daily Wage Cap Allowance (£)", min_value=0.0, value=200.0, key="t3_budget_amt")
+            if st.button("Save Wage Budget Limit", key="t3_save_budget_btn"):
                 execute_db("INSERT INTO daily_budget (date, wage_budget) VALUES (?, ?) ON CONFLICT(date) DO UPDATE SET wage_budget=excluded.wage_budget",
                            (b_date.strftime("%Y-%m-%d"), b_budget))
                 st.success(f"Budget for {b_date} updated.")
@@ -439,7 +475,8 @@ with tab3:
             st.write("---")
             st.subheader("Daily Budget Financial Performance Tracker")
             b_logs = run_query("SELECT date as Date, wage_budget as 'Budget Limit (£)' FROM daily_budget ORDER BY date DESC LIMIT 10")
-            st.dataframe(b_logs, use_container_width=True)
+            if not b_logs.empty:
+                st.dataframe(b_logs, use_container_width=True)
 
 # --- TAB 4: PAYROLL AUDITOR (ADMIN) ---
 with tab4:
@@ -447,7 +484,8 @@ with tab4:
     if check_admin_access():
         st.header("Automated Salary Calculator & Wage Disbursement")
         col1, col2 = st.columns([1, 1.5])
-        emp_profiles = run_query("SELECT name FROM employees")['name'].tolist()
+        emp_query = run_query("SELECT name FROM employees")
+        emp_profiles = emp_query['name'].tolist() if not emp_query.empty else []
         
         with col1:
             st.subheader("Process Shift Payroll")
@@ -455,15 +493,15 @@ with tab4:
                 st.info("⚠️ Please add staff profiles in the 'Clock & Rota' setup area first.")
             else:
                 pay_name = st.selectbox("Staff Target Member", emp_profiles, key="payout_sb")
-                pay_date = st.date_input("Work Date Target to Settle", datetime.today())
+                pay_date = st.date_input("Work Date Target to Settle", datetime.today(), key="t4_pay_date")
                 p_date_str = pay_date.strftime("%Y-%m-%d")
                 
                 prof = run_query("SELECT hourly_rate, ot_multiplier FROM employees WHERE name=?", (pay_name,))
                 shifts = run_query("SELECT SUM(reg_hours) as reg, is_late FROM attendance WHERE employee_name=? AND date=?", (pay_name, p_date_str))
                 
-                base_rate = float(prof.iloc[0]['hourly_rate']) if not prof.empty else 0.0
-                tracked_reg = float(shifts.iloc[0]['reg']) if not shifts.empty and shifts.iloc[0]['reg'] is not None else 0.0
-                is_late_flag = shifts.iloc[0]['is_late'] if not shifts.empty else "No"
+                base_rate = float(prof.iloc[0]['hourly_rate']) if not prof.empty and pd.notna(prof.iloc[0]['hourly_rate']) else 0.0
+                tracked_reg = float(shifts.iloc[0]['reg']) if not shifts.empty and pd.notna(shifts.iloc[0]['reg']) else 0.0
+                is_late_flag = shifts.iloc[0]['is_late'] if not shifts.empty and pd.notna(shifts.iloc[0]['is_late']) else "No"
                 
                 system_earnings = tracked_reg * base_rate
                 
@@ -474,8 +512,8 @@ with tab4:
                 * **Suggested System Earnings: £{system_earnings:.2f}**
                 """)
                 
-                pay_amount = st.number_input("Actual Amount Disbursed Out (£)", min_value=0.0, value=round(system_earnings, 2))
-                if st.button("Log & Settle Payout"):
+                pay_amount = st.number_input("Actual Amount Disbursed Out (£)", min_value=0.0, value=round(system_earnings, 2), key="t4_pay_amt")
+                if st.button("Log & Settle Payout", key="t4_settle_btn"):
                     execute_db("INSERT INTO salary_payouts (date, employee_name, hours_covered, amount_paid, system_calculated) VALUES (?, ?, ?, ?, ?)",
                                (p_date_str, pay_name, tracked_reg, pay_amount, system_earnings))
                     execute_db("INSERT INTO financials (date, type, category, base_amount, tax_amount, net_amount, status, original_order_id) VALUES (?, 'Salary Paid', 'Labor Cost', ?, 0, ?, 'Standard', NULL)",
@@ -485,7 +523,9 @@ with tab4:
 
         with col2:
             st.subheader("Payroll Audits & Historic Records")
-            st.dataframe(run_query("SELECT date as Date, employee_name as Staff, hours_covered as Hours, system_calculated as 'Expected (£)', amount_paid as 'Paid (£)' FROM salary_payouts ORDER BY id DESC"), use_container_width=True)
+            p_df = run_query("SELECT date as Date, employee_name as Staff, hours_covered as Hours, system_calculated as 'Expected (£)', amount_paid as 'Paid (£)' FROM salary_payouts ORDER BY id DESC")
+            if not p_df.empty:
+                st.dataframe(p_df, use_container_width=True)
 
 # --- TAB 5: PERFORMANCE ANALYTICS (ADMIN) ---
 with tab5:
@@ -497,8 +537,8 @@ with tab5:
         months = list(calendar.month_name)[1:]
         
         col_sel1, col_sel2 = st.columns(2)
-        with col_sel1: sel_m = st.selectbox("Primary Analysis Month", months, index=datetime.today().month - 1)
-        with col_sel2: sel_y = st.selectbox("Primary Analysis Year", years, index=0)
+        with col_sel1: sel_m = st.selectbox("Primary Analysis Month", months, index=datetime.today().month - 1, key="t5_sel_m")
+        with col_sel2: sel_y = st.selectbox("Primary Analysis Year", years, index=0, key="t5_sel_y")
         
         m_num = months.index(sel_m) + 1
         m_prefix = f"{sel_y}-{m_num:02d}"
@@ -509,29 +549,27 @@ with tab5:
         if f_df.empty:
             st.info("No sales or expense metrics found for this period.")
         else:
-            gross_sales = f_df[f_df['type'] == 'Sale']['base_amount'].sum()
-            collected_tax = f_df[f_df['type'] == 'Sale']['tax_amount'].sum()
+            gross_sales = float(f_df[f_df['type'] == 'Sale']['base_amount'].sum() or 0.0)
+            collected_tax = float(f_df[f_df['type'] == 'Sale']['tax_amount'].sum() or 0.0)
             
-            ops_expenses = abs(f_df[f_df['type'] == 'Expense']['base_amount'].sum())
-            complaints_cost = abs(f_df[f_df['type'] == 'Customer Complaint (Replacement)']['base_amount'].sum())
-            labor_paid = abs(f_df[f_df['type'] == 'Salary Paid']['base_amount'].sum())
+            ops_expenses = abs(float(f_df[f_df['type'] == 'Expense']['base_amount'].sum() or 0.0))
+            complaints_cost = abs(float(f_df[f_df['type'] == 'Customer Complaint (Replacement)']['base_amount'].sum() or 0.0))
+            labor_paid = abs(float(f_df[f_df['type'] == 'Salary Paid']['base_amount'].sum() or 0.0))
             
             total_profit = gross_sales - collected_tax - ops_expenses - complaints_cost - labor_paid
             
             budget_df = run_query("SELECT SUM(wage_budget) as allowed FROM daily_budget WHERE date LIKE ?", (f"{m_prefix}%",))
-            allowed_wage_budget = float(budget_df.iloc[0]['allowed']) if not budget_df.empty and budget_df.iloc[0]['allowed'] is not None else 0.0
+            allowed_wage_budget = float(budget_df.iloc[0]['allowed']) if not budget_df.empty and pd.notna(budget_df.iloc[0]['allowed']) else 0.0
             remaining_wage_budget = max(0.0, allowed_wage_budget - labor_paid)
             
             final_adjusted_profit = total_profit + remaining_wage_budget
 
-            # Metrics
             c_m1, c_m2, c_m3, c_m4 = st.columns(4)
             c_m1.metric("Gross Revenue (Total Sale)", f"£{gross_sales:,.2f}")
             c_m2.metric("Collected VAT Tax", f"£{collected_tax:,.2f}")
             c_m3.metric("Labor & Ops Costs", f"£{(ops_expenses + labor_paid + complaints_cost):,.2f}")
             c_m4.metric("Adjusted Net Profit", f"£{final_adjusted_profit:,.2f}", delta=f"£{remaining_wage_budget:.2f} Unspent Labor Savings Included")
             
-            # Complaints Audit Section
             st.write("---")
             st.subheader("🚨 Month-End Customer Complaint Cost Audit")
             complaints_df = f_df[f_df['type'] == 'Customer Complaint (Replacement)']
@@ -544,14 +582,18 @@ with tab5:
 
             st.write("---")
             st.subheader("📦 Product Sales Volume Count Report")
-            v_df = f_df[f_df['type'] == 'Sale'].groupby(['category', 'item_name'])['quantity'].sum().reset_index()
-            v_df.columns = ['Product Group', 'Item Name', 'Units Sold Count']
-            st.dataframe(v_df.sort_values(by='Units Sold Count', ascending=False), use_container_width=True)
+            sales_only = f_df[f_df['type'] == 'Sale']
+            if not sales_only.empty:
+                v_df = sales_only.groupby(['category', 'item_name'])['quantity'].sum().reset_index()
+                v_df.columns = ['Product Group', 'Item Name', 'Units Sold Count']
+                st.dataframe(v_df.sort_values(by='Units Sold Count', ascending=False), use_container_width=True)
+            else:
+                st.info("No item sales registered in this month.")
 
         st.write("---")
         st.subheader("📈 Multi-Month Performance Comparison Engines")
         
-        comp_m = st.multiselect("Select Target Months to Compare Side-by-Side", months, default=["February", "March", "April", "May", "June"])
+        comp_m = st.multiselect("Select Target Months to Compare Side-by-Side", months, default=["February", "March", "April", "May", "June"], key="t5_comp_m")
         if comp_m:
             comp_data = []
             for cm in comp_m:
